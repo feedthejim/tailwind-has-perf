@@ -4,34 +4,29 @@ Minimal repro showing that Tailwind v4's `has-*` variant causes severe style inv
 
 ## The problem
 
-A Next.js page with 200 checkbox cards streamed via RSC Suspense boundaries. Each card uses Tailwind's `has-[input:checked]` for CSS-only selection state. After the page loads, toggling checkboxes is **316x slower on WebKit** compared to the same page without `:has()`.
+A Next.js page with 200 checkbox cards using Tailwind's `has-[input:checked]` for CSS-only selection state. Just **9 `:has()` CSS selectors** make checkbox toggling **312x slower on WebKit**:
 
 ```
-STREAMING PAGE LOAD
+STYLE INVALIDATION: 10 rounds × toggle 200 checkboxes
 ──────────────────────────────────────────────────────────────
-Engine         with :has()     without    overhead   ratio
+Engine         with :has()     without    overhead  slowdown
 ────────────────────────────────────────────────────────────
-Chromium             509ms       508ms        +1ms    1.0x
-Firefox              510ms       510ms        +0ms    1.0x
-WebKit               531ms       527ms        +4ms    1.0x
+Chromium              26ms         3ms       +23ms      9.3x
+Firefox               28ms         2ms       +26ms     14.0x
+WebKit               312ms         1ms      +311ms    312.0x
 
-POST-LOAD INTERACTION: 10 rounds × toggle all checkboxes
+DOM INSERT/REMOVE: 10 rounds
 ──────────────────────────────────────────────────────────────
-Engine         with :has()     without    overhead   ratio
+Engine         with :has()     without    overhead  slowdown
 ────────────────────────────────────────────────────────────
-Chromium              25ms       3.5ms       +21ms    7.1x
-Firefox               33ms         2ms       +31ms   16.5x
-WebKit               316ms         1ms      +315ms  316.0x
+Chromium             2.2ms       2.5ms        +0ms      1.0x
+Firefox                4ms         4ms        +0ms      1.0x
+WebKit                29ms         5ms       +24ms      5.8x
 ```
-
-- **Page**: 200 cards streamed across 10 Suspense boundaries, 1213 DOM nodes
-- **`:has()` selectors**: 9 (from `has-[input:checked]` + `group-has-[input:checked]`)
-- **Streaming load**: no measurable `:has()` impact (server delay dominates)
-- **Interactions**: 316x slower on WebKit, 16.5x on Firefox, 7.1x on Chromium
 
 ## Why this matters
 
-Tailwind v4's `has-*` variant is the promoted pattern for CSS-only state management:
+The `has-*` variant is the promoted Tailwind v4 pattern for CSS-only state management:
 
 ```jsx
 <label className="has-[input:checked]:bg-blue-50 has-[input:checked]:border-blue-500">
@@ -40,32 +35,17 @@ Tailwind v4's `has-*` variant is the promoted pattern for CSS-only state managem
 </label>
 ```
 
-This is cleaner than the JavaScript alternative (`useState` + conditional `className`). But it changes the browser's style invalidation model: instead of restyling one element on state change, the browser must re-evaluate **every** `:has()` subject in the document. WebKit handles this re-evaluation ~45x slower than Chromium.
+This changes the browser's invalidation model. With the traditional approach (`useState` + conditional `className`), toggling a checkbox restyles **one element**. With `:has()`, the browser re-evaluates **every `:has()` subject in the document**. WebKit handles this ~45x slower than Chromium.
 
-The cost shows up on every checkbox click, input focus, and form interaction, for the lifetime of the page. It's invisible during development (Chrome DevTools) and in Lighthouse (no DOM mutations during synthetic tests). It only manifests in Safari during real user interactions.
+The overhead surfaces on **every user interaction**: checkbox clicks, input focus, form changes. It's invisible during development (Chrome DevTools) and in Lighthouse (no real interactions). It only shows up in Safari with real users.
 
-## The component
+## Investigation on vercel.com
 
-```jsx
-function Card({ n }) {
-  return (
-    <label className="group
-      has-[input:checked]:bg-blue-50
-      has-[input:checked]:border-blue-500
-      has-[input:focus]:ring-2">
-      <input type="checkbox" className="sr-only" />
-      <div className="flex items-center gap-3">
-        <div className="group-has-[input:checked]:bg-blue-500" />
-        <span className="group-has-[input:checked]:text-blue-700">
-          Option {n + 1}
-        </span>
-      </div>
-    </label>
-  );
-}
-```
+We also tested this on the production vercel.com site (captured via HAR replay). With 1.39MB of CSS and 112 `:has()` selectors:
 
-Rendered 200 times in a grid, streamed via 10 Suspense boundaries.
+- Removing `:has()` from the CSS saved **177ms on WebKit's DOM Interactive**
+- We isolated the trigger: it's the **inline RSC streaming scripts** (`$RC` boundary completions). Each boundary completion mutates the DOM, triggering `:has()` style invalidation. Removing the inline scripts eliminated the `:has()` overhead completely.
+- At vercel.com's scale (14K CSS selectors, 2700 DOM nodes, 578 inline scripts), the per-mutation `:has()` cost is large enough to affect page load. In a minimal repro with small CSS, it only shows up during user interactions.
 
 ## Reproduce
 
@@ -76,24 +56,9 @@ npm run build
 npm run bench
 ```
 
-## How the benchmark works
+## How it works
 
-1. Builds the Next.js app (RSC streaming via Suspense boundaries with staggered server delays)
-2. Starts a production Next.js server
-3. For each browser (Chromium, Firefox, WebKit via Playwright):
-   - Loads the page with original CSS (with `:has()`)
-   - Loads the page with `:has()` stripped from CSS (via route interception)
-4. Measures two things:
-   - **Streaming page load**: wall clock time from navigation to load event
-   - **Post-load interactions**: toggles all 200 checkboxes 10 times, forcing synchronous style recalculation each round
-5. Reports median of 7 runs
-
-## Key findings
-
-1. **Streaming page load is unaffected** by `:has()`. Server-side delays dominate, and boundary completions trigger too few DOM mutations to show overhead.
-
-2. **Post-load interactions are catastrophically affected on WebKit.** Every checkbox toggle triggers `:has()` style invalidation across the entire document. WebKit is 316x slower than without `:has()`, and 45x slower than Chromium with the same `:has()` selectors.
-
-3. **Just 9 `:has()` selectors are enough** to trigger the issue with 200 elements.
-
-4. **The traditional React pattern (useState + conditional className) doesn't have this problem**, because it only restyles the specific element that changed, not every potential `:has()` match in the document.
+1. Builds a Next.js page with 200 checkbox cards using Tailwind `has-[input:checked]`
+2. Serves two variants: original CSS and same CSS with `:has()` stripped
+3. For each variant, measures checkbox toggle cost across Chromium, Firefox, and WebKit (via Playwright)
+4. Reports median of 7 runs

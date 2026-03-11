@@ -1,9 +1,4 @@
-import { Suspense } from 'react';
-import { connection } from 'next/server';
-
-function delay(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
-}
+const items = Array.from({ length: 200 }, (_, i) => i);
 
 function Card({ n }) {
   return (
@@ -24,46 +19,16 @@ function Card({ n }) {
   );
 }
 
-async function CardBatch({ delayMs, start, count }) {
-  await connection();
-  await delay(delayMs);
-  return (
-    <section className="mb-6">
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-        {Array.from({ length: count }, (_, i) => (
-          <Card key={i} n={start + i} />
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function Skeleton() {
-  return <div className="h-40 rounded-xl bg-gray-100 animate-pulse mb-6" />;
-}
-
-// 10 Suspense boundaries, each streaming 20 cards at staggered intervals.
-// Each boundary completion inserts ~130 DOM nodes and triggers :has() style invalidation.
 export default function Page() {
-  const SECTIONS = 10;
-  const CARDS_PER_SECTION = 20;
-  const DELAY_STEP = 50; // ms between each section resolving
-
   return (
     <main className="max-w-4xl mx-auto p-8">
-      <h1 className="text-xl font-bold mb-4">Streaming :has() Benchmark</h1>
+      <h1 className="text-xl font-bold mb-4">Tailwind :has() Performance Benchmark</h1>
       <p className="text-sm text-gray-500 mb-6">
-        {SECTIONS} Suspense boundaries, each streaming {CARDS_PER_SECTION} checkbox cards
+        200 checkbox cards using <code>has-[input:checked]</code> and <code>group-has-[input:checked]</code>
       </p>
-      {Array.from({ length: SECTIONS }, (_, i) => (
-        <Suspense key={i} fallback={<Skeleton />}>
-          <CardBatch
-            delayMs={DELAY_STEP * (i + 1)}
-            start={i * CARDS_PER_SECTION}
-            count={CARDS_PER_SECTION}
-          />
-        </Suspense>
-      ))}
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+        {items.map(i => <Card key={i} n={i} />)}
+      </div>
     </main>
   );
 }
