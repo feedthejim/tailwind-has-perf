@@ -1,4 +1,9 @@
-const items = Array.from({ length: 200 }, (_, i) => i);
+import { Suspense } from 'react';
+import { connection } from 'next/server';
+
+function delay(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
 
 function Card({ n }) {
   return (
@@ -19,16 +24,44 @@ function Card({ n }) {
   );
 }
 
+async function CardBatch({ delayMs, start, count }) {
+  await connection();
+  await delay(delayMs);
+  return (
+    <section>
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 mb-2">
+        {Array.from({ length: count }, (_, i) => (
+          <Card key={i} n={start + i} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Skeleton() {
+  return <div className="h-24 rounded-xl bg-gray-100 animate-pulse mb-2" />;
+}
+
+const SECTIONS = 200;
+const CARDS_PER_SECTION = 2;
+const DELAY_STEP_MS = 1;
+
 export default function Page() {
   return (
     <main className="max-w-4xl mx-auto p-8">
-      <h1 className="text-xl font-bold mb-4">Tailwind :has() Performance Benchmark</h1>
+      <h1 className="text-xl font-bold mb-4">Streaming :has() Benchmark</h1>
       <p className="text-sm text-gray-500 mb-6">
-        200 checkbox cards using <code>has-[input:checked]</code> and <code>group-has-[input:checked]</code>
+        {SECTIONS} Suspense boundaries, {CARDS_PER_SECTION} cards each, {DELAY_STEP_MS}ms apart
       </p>
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-        {items.map(i => <Card key={i} n={i} />)}
-      </div>
+      {Array.from({ length: SECTIONS }, (_, i) => (
+        <Suspense key={i} fallback={<Skeleton />}>
+          <CardBatch
+            delayMs={DELAY_STEP_MS * (i + 1)}
+            start={i * CARDS_PER_SECTION}
+            count={CARDS_PER_SECTION}
+          />
+        </Suspense>
+      ))}
     </main>
   );
 }
